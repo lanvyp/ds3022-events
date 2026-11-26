@@ -10,6 +10,7 @@ import json
 import logging
 import os
 from datetime import datetime, timezone
+from decimal import Decimal
 
 import boto3
 from chalice import BadRequestError, Chalice, NotFoundError  # noqa: F401  (you will need them)
@@ -33,12 +34,39 @@ def on_file(event):
     a broken INFRASTRUCTURE call raises, so the event is retried (and ends in the DLQ)."""
     key = event.key
     app.log.info(f"New object s3://{event.bucket}/{key}")
-    # TODO B1: read the object and deserialise it; a file that is not JSON -> log_file(..., "rejected", ...) and return
-    # TODO B2: validate.split(document) -> valid events (normalised) and rejected rows
-    # TODO B3: write every valid event with the items from your key design (model.py).
-    #          The same event can arrive twice: in a re-uploaded file, in a retry file, even twice in one file.
-    # TODO B4: log_file(key, status, ...) with status ok / partial / rejected, and return a small summary dict
-    raise NotImplementedError("on_file")
+
+    # B1: read the object (an S3 error raises -> retry/DLQ) and parse the JSON (bad data -> rejected)
+    obj = s3.get_object(Bucket=event.bucket, Key=key)
+    body = obj["Body"].read()
+    try:
+        document = json.loads(body, parse_float=Decimal)
+    except (ValueError, UnicodeDecodeError) as e:
+        rejected = [{"index": None, "reason": f"R0 not JSON: {e}"}]
+        log_file(key, "rejected", 0, rejected)
+        return {"file": key, "status": "rejected", "valid": 0, "rejected": 1}
+
+    # B2: split into valid (normalised) events and rejected rows
+    valid, rejected = validate.split(document)
+
+    # B3: write each valid event as the items from model.py.
+    # Same event -> same keys, so a repeat just overwrites itself (idempotent).
+    # overwrite_by_pkeys removes duplicate keys inside one batch (same event twice in one file).
+    with dynamodb.Table(ACCESS_TABLE).batch_writer(overwrite_by_pkeys=["pk", "sk"]) as bw:
+        for e in valid:
+            items = model.items_for(e)
+            for item in items:
+                bw.put_item(Item=item)
+
+    # B4: log the file and return a small summary
+    if len(rejected) == 0:
+        status = "ok"
+    elif len(valid) > 0:
+        status = "partial"
+    else:
+        status = "rejected"
+    log_file(key, status, len(valid), rejected)
+    app.log.info(f"REPORT {key} status={status} valid={len(valid)} rejected={len(rejected)}")
+    return {"file": key, "status": status, "valid": len(valid), "rejected": len(rejected)}
 
 
 def log_file(key, status, valid, rejected):
