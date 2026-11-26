@@ -20,13 +20,30 @@ _(replace: a diagram (an image in docs/ or a text diagram) of reader files → b
 
 ## Data model
 
-_(replace: your table(s) and keys. For each access pattern: the partition key value, the sort key value, the operation (Query or GetItem) and one example item. Example layout:)_
+One table, `access`, with generic keys `pk` (partition key) and `sk` (sort key), both strings. Each event is written as **three items**, one per access pattern. Every item also holds the six event fields.
 
 | Pattern | Table | Partition key | Sort key | Operation |
 |---|---|---|---|---|
-| P1 building + day | TODO | TODO | TODO | TODO |
-| P2 user, newest first | TODO | TODO | TODO | TODO |
-| P3 one event | TODO | TODO | TODO | TODO |
+| P1 building + day | access | `BLDG#A01#2026-12-01` | `2026-12-01T08:15:23Z#A01-23-20261201081523-7f3a` | Query, oldest first |
+| P2 user, newest first | access | `USER#mst3k` | `2026-12-01T08:15:23Z#A01-23-20261201081523-7f3a` | Query, newest first (`ScanIndexForward=False`), `Limit=N` |
+| P3 one event | access | `EVENT#A01-23-20261201081523-7f3a` | `EVENT` | GetItem |
+
+Example item (the P2 item for the event above):
+
+```json
+{
+  "pk": "USER#mst3k",
+  "sk": "2026-12-01T08:15:23Z#A01-23-20261201081523-7f3a",
+  "event_id": "A01-23-20261201081523-7f3a",
+  "building_code": "A01",
+  "building_door_id": "23",
+  "user_identity": "mst3k",
+  "access_time": "2026-12-01T08:15:23Z",
+  "result": "granted"
+}
+```
+
+`access_time` is stored in ISO format in UTC, so sorting the text also sorts by time. The day in the P1 key is the UTC day. Adding `event_id` at the end of the sort key keeps it unique when two swipes happen in the same second.
 
 ## Design decisions
 

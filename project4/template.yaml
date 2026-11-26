@@ -23,14 +23,14 @@ Resources:
       TableName: access
       BillingMode: PAY_PER_REQUEST
       AttributeDefinitions:
-        - AttributeName: event_key
+        - AttributeName: pk
           AttributeType: S
-        - AttributeName: access_time
+        - AttributeName: sk
           AttributeType: S
       KeySchema:
-        - AttributeName: event_key
+        - AttributeName: pk
           KeyType: HASH
-        - AttributeName: access_time
+        - AttributeName: sk
           KeyType: RANGE
 
   FileLog:
