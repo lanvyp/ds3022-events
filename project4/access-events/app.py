@@ -102,7 +102,13 @@ def user_access(user):
 @app.route("/events/{event_id}", methods=["GET"])
 def get_event(event_id):
     """P3. One event by its id; 404 (NotFoundError) if it does not exist."""
-    raise NotImplementedError("P3")  # TODO D4
+    table = dynamodb.Table(ACCESS_TABLE)
+    key = {"pk": model.event_pk(event_id), "sk": "EVENT"}
+    response = table.get_item(Key=key)
+    item = response.get("Item")
+    if not item:
+        raise NotFoundError(f"event {event_id} not found")
+    return model.public(item)
 
 
 @app.route("/files", methods=["GET"])
