@@ -60,11 +60,11 @@ Answer each in 2-4 sentences, in your own words, with your own numbers.
 
 | Card | Prediction | What I did | Numbers before → after | Explanation |
 |---|---|---|---|---|
-| C1 Same file twice | TODO | TODO | TODO | TODO |
-| C4 Broken config, DLQ, redrive | TODO | TODO | TODO | TODO |
-| TODO (C2, C3, C5 or C6) | TODO | TODO | TODO | TODO |
+| C1 Same file twice | Building count unchanged, still one `/files` row for the file, 2 REPORTs in the Lambda terminal | `doors.py normal --files 1`, then `doors.py again uploads/D04-18/20261130T131954-acb2.json` | D04 on 2026-11-30: 15 → 15; `/files` rows 11 → 11; my file's `processed_at` 13:19:54 → 13:21:45; Lambda terminal: 2 REPORTs (9 valid each) | The Lambda ran twice, but `model.items_for` builds the keys only from the event itself (`PK` = `BLDG#D04#2026-11-30`, `SK` = `access_time#event_id`), so the second run wrote the same 27 items and `put_item` overwrote them. `file_log` is keyed by `file_key` (the file name), so its row was replaced and only `processed_at` changed. |
+| C4 Broken config, DLQ, redrive | `ResourceNotFoundException`, 3 attempts about 10 s apart, GAVE UP and sent to the DLQ for both files; after the fix and redrive, both `ok` | Changed `ACCESS_TABLE` to `"acess"` in `.chalice/config.json` (stage local), restarted `local_lambda.py`, `doors.py normal --files 2`, `redrive.py`, fixed the name, restarted, `redrive.py --go` | DLQ: 0 → 2 → 0; attempts 1/2/3 at 14:28:41, 14:28:52, 14:29:02; after redrive: F06 11 valid, J10 7 valid, both `ok` on attempt 1 | A missing table is an infrastructure error, not bad data, so `on_file` lets the DynamoDB error raise: Lambda retries, and once it's fixed the same file succeeds. Bad JSON (C3) is caught and logged as `rejected`, because retrying it would give the same result every time. Without a DLQ, the 2 files would have been lost after the 3rd attempt and their 18 events would never have reached the table. |
+| C3 Bad rows and a file that is not JSON | `bad`: `partial`, 10 valid, 6 rejected, one reason per rule. `broken`: `rejected`, attempt 1 only, no retries | `doors.py bad`, then `doors.py broken` | `/files` rows 7 → 9; `bad` (J10-47): `partial`, 10 valid, 6 rejected (R1 missing user_identity, R2 unknown building, R3 door not 10-69, R4 bad user_identity, R5 access_time in the future, R6 result not granted/denied); `broken` (C03-33): `rejected`, "not JSON: Unterminated string", attempt 1 only (7 ms) | These are data errors, not infrastructure errors. `validate.split` checks each event and keeps the 10 good ones, so one bad row doesn't block the whole file. The broken file is caught by the `try/except` around `json.loads`, logged as `rejected`, and the function returns normally. Retrying it would be useless because the file itself is cut in half: it would fail the same way every time, and the retries would only fill up the DLQ. |
 
-![Lambda terminal during card C4](docs/TODO.png)
+![Lambda terminal during card C4](docs/c4_lambda.png)
 
 ## API
 

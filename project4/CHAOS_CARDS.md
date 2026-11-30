@@ -65,3 +65,6 @@ Break your own pipeline on purpose, then explain what happened. **C1 and C4 are 
 | Card | Prediction | What I did | Numbers before → after | Explanation |
 |---|---|---|---|---|
 | C1 Same file twice | Count unchanged, one file row | `doors.py normal --files 1`, then `again uploads/J10-26/...json` | J10 on 2026-12-03: 41 → 41; `/files` rows 12 → 12; Lambda terminal: 2 REPORTs | My keys are built from `event_id` and `access_time`, so the second run writes the same keys and overwrites. `file_log` is keyed by the file name, so its row is replaced too. |
+
+## Start of Predictions
+| C1 Same file twice | Building count unchanged, still one `/files` row for the file, 2 REPORTs in the Lambda terminal | `doors.py normal --files 1`, then `doors.py again uploads/D04-18/20261130T131954-acb2.json` | D04 on 2026-11-30: 15 → 15; `/files` rows 11 → 11; my file's `processed_at` 13:19:54 → 13:21:45; Lambda terminal: 2 REPORTs (9 valid each) | The Lambda ran twice, but `model.items_for` builds the keys only from the event itself (`PK` = `BLDG#D04#2026-11-30`, `SK` = `access_time#event_id`), so the second run wrote the same 27 items and `put_item` overwrote them. `file_log` is keyed by `file_key` (the file name), so its row was replaced and only `processed_at` changed. |
