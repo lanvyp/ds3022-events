@@ -20,7 +20,7 @@ _(replace: a diagram (an image in docs/ or a text diagram) of reader files → b
 
 ## Data model
 
-One table, `access`, with generic keys `pk` (partition key) and `sk` (sort key), both strings. Each event is written as **three items**, one per access pattern. Every item also holds the six event fields.
+One table, `access`, with generic keys `PK` (partition key) and `SK` (sort key), both strings. Each event is written as **three items**, one per access pattern. Every item also holds the six event fields.
 
 | Pattern | Table | Partition key | Sort key | Operation |
 |---|---|---|---|---|
@@ -32,8 +32,8 @@ Example item (the P2 item for the event above):
 
 ```json
 {
-  "pk": "USER#mst3k",
-  "sk": "2026-12-01T08:15:23Z#A01-23-20261201081523-7f3a",
+  "PK": "USER#mst3k",
+  "SK": "2026-12-01T08:15:23Z#A01-23-20261201081523-7f3a",
   "event_id": "A01-23-20261201081523-7f3a",
   "building_code": "A01",
   "building_door_id": "23",
