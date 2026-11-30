@@ -1,22 +1,58 @@
-# TODO: your project title
+# Building Access Events Pipeline
 
-**Author:** TODO
+**Author:** Lanvy Phan
 **DS 3022 Data Project 4, Fall 2026**
-
-> There is no interview for this project: this README is where you explain and defend your pipeline. Fill in the title, your name and every italic placeholder, then delete this note. Keep the headings: `kit/check_project.py` looks for them.
 
 ## How to run
 
-_(replace: the exact commands, in order, from a fresh clone of your repository. A classmate will follow them on Thu 03 Dec without asking you. Include the virtual environment, the four terminals (emulator, `kit/stack.py create`, `kit/local_lambda.py`, `chalice local`), uploading files with `kit/doors.py`, the check and the tests:)_
+4 terminals, all starting in `ds3022-events` with the venv on.
 
 ```bash
+# setup (once)
+python3 -m venv .venv
+source .venv/bin/activate
+pip install "moto[server]" boto3 chalice pytest
+
+# terminal 1: emulator
+moto_server -p 9324
+
+# terminal 2: work
 cd project4
+python kit/stack.py create
+
+# terminal 3: lambda (start after the stack)
+cd project4
+python kit/local_lambda.py
+
+# terminal 4: api
+cd project4/access-events
+chalice local --stage local --port 8000
+
+# terminal 2: files, check, tests
+python kit/doors.py normal
 python kit/check_project.py
+cd access-events
+pytest -q
 ```
+
+- Activate the venv in every terminal: `source .venv/bin/activate`
+- The emulator forgets everything when it stops. After a restart, run `stack.py create` again and restart terminal 3.
 
 ## Architecture
 
-_(replace: a diagram (an image in docs/ or a text diagram) of reader files → bucket → trigger → `on_file` → your table(s) → routes, plus the error path (retries, dead-letter queue, redrive). Use your own names.)_
+```
+reader file -> S3 bucket -> trigger (*.json) -> on_file
+  -> validate (R1-R6, UTC) -> 3 items per event -> table "access"
+  -> one row per file -> table "file_log"
+  -> API routes read the tables
+
+error path: on_file raises -> retry x3 -> DLQ -> fix -> redrive.py --go
+```
+
+- **Bucket:** `ds3022-access-events`
+- **Function:** `on_file` in `app.py`
+- **Tables:** `access` (events) and `file_log` (one row per file)
+- **DLQ:** `access-file-dlq`
 
 ## Data model
 
@@ -47,14 +83,38 @@ Example item (the P2 item for the event above):
 
 ## Design decisions
 
-Answer each in 2-4 sentences, in your own words, with your own numbers.
+1. **Keys.**
+   - Each question has its own partition key (`BLDG#`, `USER#`, `EVENT#`), so every answer is one Query or GetItem, never a Scan.
+   - Cost: 3 writes per event (46 events → 138 items in my first run).
+   - Worth it, because the security office needs fast reads.
+   - The old key had no building or user, and 2 swipes in the same second overwrote each other.
 
-1. **Keys.** _(replace: why these keys answer P1, P2 and P3 without a Scan. What does a write cost (how many items per event), and why is that worth it? Why was the starting key (event_key + access_time) not enough?)_
-2. **Hot partitions.** _(replace: which partition gets the most writes at 08:30 on a Monday? What would you change if the university had 100 times more readers?)_
-3. **Idempotency.** _(replace: what makes two events "the same"? What happens, item by item, on a re-uploaded file, a reader retry and an event repeated inside one file?)_
-4. **Data errors vs infrastructure errors.** _(replace: which problems you record and return, which you let raise, and why. Give one example of each from your chaos round.)_
-5. **Time.** _(replace: why you store UTC, what happens to an event at 00:30+01:00, and how late events (card C6) end up on the right day.)_
-6. **Cost and limits.** _(replace: at 1 million events a day in files of 50 events, about how many Lambda invocations a month, and what they cost (use the AWS pricing page; cite it). How many DynamoDB writes does your design make, and what do they cost on demand? When would you stop using Lambda for this?)_
+2. **Hot partitions.**
+   - At 08:30 on a Monday, the busiest building's partition for that day gets the most writes (for example `BLDG#A01#2026-11-30`).
+   - With 100x more readers, I'd split it into 10 shards (`#0` to `#9`) and have P1 query all 10.
+
+3. **Idempotency.**
+   - Same `event_id` = same event = same keys.
+   - **Re-uploaded file:** items overwritten, count unchanged (C1: 15 → 15), and the same `/files` row is overwritten.
+   - **Reader retry (new file name):** same items overwritten, but one new `/files` row.
+   - **Same event twice in one file:** the duplicate is removed before the batch write, so it's stored once.
+
+4. **Data errors vs infrastructure errors.**
+   - **Data errors** (bad JSON, rows that break R1–R6): logged, and the function returns. No retry, because it would fail the same way. Example: C3, broken file `rejected` on attempt 1 only.
+   - **Infrastructure errors** (missing table, S3 down): raise, so Lambda retries. These can work after a fix. Example: C4, wrong table name → 3 tries → DLQ → redrive → `ok`.
+
+5. **Time.**
+   - UTC keeps every reader on the same clock.
+   - `00:30+01:00` becomes `23:30Z` the day before, so it goes under that day.
+   - Late events (C6) land on the right day because the key uses `access_time`, not arrival time.
+
+6. **Cost and limits.**
+   - 1M events/day ÷ 50 per file = 20,000 files/day ≈ **600,000 Lambda runs/month**.
+   - Lambda: $0.20 per 1M requests + $0.0000166667 per GB-s. The free tier is 1M requests + 400,000 GB-s, so this is about **$0**.
+   - DynamoDB: 3 writes per event ≈ **90M writes/month** × $0.625 per million ≈ **$56/month**.
+   - Most of the cost is DynamoDB writes, because of the 3-items design.
+   - I'd stop using Lambda for a constant, huge stream (Kafka, like Project 3) or for files that take more than 15 minutes.
+   - Sources: [Lambda pricing](https://aws.amazon.com/lambda/pricing/), [DynamoDB on-demand pricing](https://aws.amazon.com/dynamodb/pricing/on-demand/)
 
 ## Chaos round
 
@@ -68,18 +128,65 @@ Answer each in 2-4 sentences, in your own words, with your own numbers.
 
 ## API
 
-_(replace: one example call and a shortened response for each of the five routes, taken from your own running API.)_
+All calls go to `http://127.0.0.1:8000`. These are real responses from my API, shortened with `...`.
+
+- **P1: building + day**, oldest first
+```
+  GET /buildings/J10/access?date=2026-11-30
+  {"building_code": "J10", "date": "2026-11-30", "count": 30, "events": [
+    {"event_id": "J10-36-20261130122605-1371", "building_code": "J10", "building_door_id": "36",
+     "user_identity": "ixs1jjl", "access_time": "2026-11-30T12:26:05Z", "result": "denied"}, ...]}
+```
+- **After hours**: granted entries between 22:00 and 06:00 UTC
+```
+  GET /buildings/J10/after-hours?date=2026-11-30
+  {"building_code": "J10", "date": "2026-11-30", "count": 0, "events": []}
+```
+  - 0 here, because my test files were uploaded in the afternoon (the check's own files found 2).
+- **P2: user's latest N**, newest first
+```
+  GET /users/ixs1jjl/access?limit=2
+  {"user_identity": "ixs1jjl", "count": 2, "events": [
+    {"event_id": "G07-58-20261130124429-dd6f", ..., "access_time": "2026-11-30T12:44:29Z", "result": "granted"},
+    {"event_id": "J10-36-20261130122605-1371", ..., "access_time": "2026-11-30T12:26:05Z", "result": "denied"}]}
+```
+- **P3: one event**
+```
+  GET /events/J10-36-20261130122605-1371
+  {"event_id": "J10-36-20261130122605-1371", "building_code": "J10", "building_door_id": "36",
+   "user_identity": "ixs1jjl", "access_time": "2026-11-30T12:26:05Z", "result": "denied"}
+```
+  - Unknown id → `404 {"Code": "NotFoundError", "Message": "event NOPE not found"}`
+- **Files**: the processing log, newest first
+```
+  GET /files
+  [{"file_key": "uploads/C03-33/20261130T135003-4515.json", "status": "rejected", "valid": 0, "rejected": 1,
+    "reasons": ["not JSON: Unterminated string ..."]}, ...]
+```
 
 ## Tests
 
-_(replace: how to run them, how many there are, what they cover (one line per test or group), and one test you made fail on purpose to prove it can fail.)_
+- **Run:** `cd project4/access-events`, then `pytest -q`
+- **Result:** 14 tests, all pass (`14 passed in 1.23s`)
+- **What they cover:**
+  - Rules R1–R6: each bad event is rejected with the right rule number
+  - Keys: 3 items per event, same event → same keys
+  - UTC: times are converted to UTC (00:30+01:00 → 23:30Z the day before)
+  - Routes: P1, after-hours, P2, P3, plus 400 (no date) and 404 (unknown id)
+- **Broken on purpose:**
+  - Put `#` in front of the 2 R3 lines in `chalicelib/validate.py` (lines XX–YY)
+  - Result: `1 failed, 13 passed`, with `FAILED tests/test_app.py::test_rules[change2-R3] - AttributeError: 'NoneType' object has no attribute 'startswith'`
+  - Why: the bad door was accepted, so there was no R3 reason (`None`)
+  - Removed the `#` → 14 passed again
 
-![check_project.py output](docs/TODO.png)
+![check_project.py output](docs/check.png)
 
 ## Reflection
 
-_(replace: about 150 words, first person. What did you learn about event-driven and serverless systems that you did not know before Thu 19 Nov? Compare this pipeline with Project 2 or Project 3: when would you choose each style?)_
+Before this, I thought a pipeline always had something running, like my Kafka consumer in Project 3. Here, nothing runs until a file lands in S3. Then the function runs once and stops. I learned that errors need a plan. Bad data should fail once and be logged. A broken setting should retry and go to the DLQ, so nothing is lost. I also learned to design DynamoDB keys from the questions first. 3 items per event felt like a lot, but every read is now one fast Query. I'd use this style for bursty file uploads, Kafka (Project 3) for a constant stream, and dbt batch (Project 2) for analytics that don't need answers in seconds.
 
 ## Acknowledgements
 
-_(replace: everyone who helped you and how (classmates, instructor, online sources), code you reused (for example from s3_lambda/ in this repository), and any AI assistance: what for, and how you checked the result. Write "None" if there is nothing to declare.)_
+- **Instructor:** the kit, worksheets, and code pack (same key design as mine, with `PK`/`SK` in capitals)
+- **Reused code:** the `on_file` structure from `s3_lambda/sensor-files/app.py`
+- **AI:** used Claude to help design the keys, fix terminal errors, and draft this README. I checked it all by running `check_project.py` (all live checks OK), `pytest` (14 passed), and my own chaos numbers.

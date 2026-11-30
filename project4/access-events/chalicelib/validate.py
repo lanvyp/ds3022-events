@@ -28,7 +28,7 @@ def check(event, now=None):
         return None, "R2 unknown building"
     door = str(event["building_door_id"])
     if not door.isdigit() or not 10 <= int(door) <= 69:                     # R3
-        return None, "R3 door not 10-69"
+         return None, "R3 door not 10-69"
     if not isinstance(event["user_identity"], str) or not USER_ID.match(event["user_identity"]):  # R4
         return None, "R4 bad user_identity"
     try:                                                                    # R5
