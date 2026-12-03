@@ -5,38 +5,53 @@
 
 ## How to run
 
-4 terminals, all starting in `ds3022-events` with the venv on.
+4 terminals. Every terminal starts in `ds3022-events`.
 
 ```bash
 # setup (once)
+git clone https://github.com/lanvyp/ds3022-events.git
+cd ds3022-events
 python3 -m venv .venv
 source .venv/bin/activate
 pip install "moto[server]" boto3 chalice pytest
+```
 
-# terminal 1: emulator
+```bash
+# terminal 1: emulator (leave running)
+source .venv/bin/activate
 moto_server -p 9324
+```
 
-# terminal 2: work
+```bash
+# terminal 2: work, create the stack FIRST
+source .venv/bin/activate
 cd project4
 python kit/stack.py create
+```
 
-# terminal 3: lambda (start after the stack)
+```bash
+# terminal 3: lambda, start AFTER the stack (leave running)
+source .venv/bin/activate
 cd project4
 python kit/local_lambda.py
+```
 
-# terminal 4: api
+```bash
+# terminal 4: api (leave running)
+source .venv/bin/activate
 cd project4/access-events
 chalice local --stage local --port 8000
+```
 
-# terminal 2: files, check, tests
+```bash
+# terminal 2 again: upload files, check, tests
 python kit/doors.py normal
 python kit/check_project.py
 cd access-events
 pytest -q
 ```
 
-- Activate the venv in every terminal: `source .venv/bin/activate`
-- The emulator forgets everything when it stops. After a restart, run `stack.py create` again and restart terminal 3.
+- The emulator forgets everything when it stops. After a restart, run `stack.py create` again, then restart terminal 3.
 
 ## Architecture
 
@@ -131,38 +146,49 @@ Example item (the P2 item for the event above):
 All calls go to `http://127.0.0.1:8000`. These are real responses from my API, shortened with `...`.
 
 - **P1: building + day**, oldest first
-```
+
+  ```
   GET /buildings/J10/access?date=2026-11-30
   {"building_code": "J10", "date": "2026-11-30", "count": 30, "events": [
     {"event_id": "J10-36-20261130122605-1371", "building_code": "J10", "building_door_id": "36",
      "user_identity": "ixs1jjl", "access_time": "2026-11-30T12:26:05Z", "result": "denied"}, ...]}
-```
+  ```
+
 - **After hours**: granted entries between 22:00 and 06:00 UTC
-```
+
+  ```
   GET /buildings/J10/after-hours?date=2026-11-30
   {"building_code": "J10", "date": "2026-11-30", "count": 0, "events": []}
-```
+  ```
+
   - 0 here, because my test files were uploaded in the afternoon (the check's own files found 2).
+
 - **P2: user's latest N**, newest first
-```
+
+  ```
   GET /users/ixs1jjl/access?limit=2
   {"user_identity": "ixs1jjl", "count": 2, "events": [
     {"event_id": "G07-58-20261130124429-dd6f", ..., "access_time": "2026-11-30T12:44:29Z", "result": "granted"},
     {"event_id": "J10-36-20261130122605-1371", ..., "access_time": "2026-11-30T12:26:05Z", "result": "denied"}]}
-```
+  ```
+
 - **P3: one event**
-```
+
+  ```
   GET /events/J10-36-20261130122605-1371
   {"event_id": "J10-36-20261130122605-1371", "building_code": "J10", "building_door_id": "36",
    "user_identity": "ixs1jjl", "access_time": "2026-11-30T12:26:05Z", "result": "denied"}
-```
+  ```
+
   - Unknown id → `404 {"Code": "NotFoundError", "Message": "event NOPE not found"}`
+
 - **Files**: the processing log, newest first
-```
+
+  ```
   GET /files
   [{"file_key": "uploads/C03-33/20261130T135003-4515.json", "status": "rejected", "valid": 0, "rejected": 1,
     "reasons": ["not JSON: Unterminated string ..."]}, ...]
-```
+  ```
 
 ## Tests
 
@@ -174,7 +200,7 @@ All calls go to `http://127.0.0.1:8000`. These are real responses from my API, s
   - UTC: times are converted to UTC (00:30+01:00 → 23:30Z the day before)
   - Routes: P1, after-hours, P2, P3, plus 400 (no date) and 404 (unknown id)
 - **Broken on purpose:**
-  - Put `#` in front of the 2 R3 lines in `chalicelib/validate.py` (lines XX–YY)
+  - Put `#` in front of the 2 R3 lines in `chalicelib/validate.py` (the `building_door_id` 10–69 check)
   - Result: `1 failed, 13 passed`, with `FAILED tests/test_app.py::test_rules[change2-R3] - AttributeError: 'NoneType' object has no attribute 'startswith'`
   - Why: the bad door was accepted, so there was no R3 reason (`None`)
   - Removed the `#` → 14 passed again
